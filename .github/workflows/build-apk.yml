@@ -1,0 +1,65 @@
+name: Build APK
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Generate Android scaffolding and apply app sources
+        run: |
+          flutter create --platforms=android --org com.mohamed --project-name youtube_viewer build_app
+          cp lib/main.dart build_app/lib/main.dart
+          cp pubspec.yaml build_app/pubspec.yaml
+          cp android/app/src/main/AndroidManifest.xml build_app/android/app/src/main/AndroidManifest.xml
+          cp android/gradle.properties build_app/android/gradle.properties
+          cp android/app/build.gradle.kts build_app/android/app/build.gradle.kts
+          cp android/app/src/main/kotlin/com/mohamed/youtube_viewer/MainActivity.kt build_app/android/app/src/main/kotlin/com/mohamed/youtube_viewer/MainActivity.kt
+          mkdir -p build_app/android/app/src/main/res/xml
+          cp android/app/src/main/res/xml/file_paths.xml build_app/android/app/src/main/res/xml/file_paths.xml
+          cp test/widget_test.dart build_app/test/widget_test.dart
+          for d in mdpi hdpi xhdpi xxhdpi xxxhdpi; do
+            mkdir -p "build_app/android/app/src/main/res/mipmap-$d"
+            base64 -d "assets/icons/ic_launcher_$d.png.b64" > "build_app/android/app/src/main/res/mipmap-$d/ic_launcher.png"
+          done
+      - name: Analyze and test
+        working-directory: build_app
+        run: |
+          flutter pub get
+          flutter analyze
+          flutter test
+      - name: Decode release keystore (if secret is set)
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
+            echo "KEYSTORE_PATH=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+          fi
+      - name: Build release APK
+        working-directory: build_app
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: youtube_viewer
+        run: flutter build apk --release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: youtube-viewer-apk
+          path: build_app/build/app/outputs/flutter-apk/app-release.apk
+      - name: Publish APK to GitHub Release v1.0.0
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create v1.0.0 build_app/build/app/outputs/flutter-apk/app-release.apk \
+            --title "نورين فيديو v1.0.0" \
+            --notes "واجهة عربية لموقع يوتيوب الرسمي." \
+          || gh release upload v1.0.0 build_app/build/app/outputs/flutter-apk/app-release.apk --clobber
